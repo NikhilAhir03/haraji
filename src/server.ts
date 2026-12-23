@@ -3,19 +3,18 @@ import http, { type ServerResponse } from 'node:http';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { connect, migrate, type Db } from './db.ts';
-import { RULES, type Rules } from './engine/auction.ts';
+import { connect, migrate } from './db.ts';
 import { runHouse } from './house.ts';
 import { Hub, PAGE } from './hub.ts';
 import { addressKey, rateLimiter } from './limits.ts';
 import { cookie, sign, verify } from './session.ts';
-import { bid, CHANNEL, closeDue, createBidder, dbNow, eventsAfter, findBidder, getLot, listLots, myLimit, type Bidder } from './store.ts';
+import { memoryStore } from './memory.ts';
+import { postgresStore, type Bidder, type Store } from './store.ts';
 import { loadAssets, renderPage, type Assets } from './web/page.ts';
 
 export interface ServerOptions {
   /** Signs the cookies. Every server instance must use the same one. */
   secret: string;
-  rules?: Rules;
   /** True when people can only reach the site over HTTPS. Cookies are then marked Secure. */
   https?: boolean;
   /** The address of the proxy in front of this server, such as "127.0.0.1". Only that machine is believed about who the visitor is. */
@@ -75,9 +74,8 @@ function pack(body: string, type: string) {
   };
 }
 
-export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
+export function createServer(store: Store, assets: Assets, opts: ServerOptions) {
   if (opts.secret.length < 32) throw new Error('the session secret must be at least 32 characters');
-  const rules = opts.rules ?? RULES;
   const timeout = opts.timeoutMs ?? 10_000;
   // Why these numbers: docs/SECURITY.md. In short, an address is not a person: Indian mobile
   // networks put thousands of phones behind one address, so only the per-paddle limit is strict.
@@ -160,7 +158,7 @@ export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
     if (!id) return null;
     const hit = known.get(id);
     if (hit) return hit;
-    const found = await findBidder(db, id);
+    const found = await store.findBidder(id);
     if (found) {
       if (known.size >= 50_000) known.delete(known.keys().next().value!);
       known.set(id, found);
@@ -172,7 +170,7 @@ export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
   let clockAhead = 0;
   const syncClock = async () => {
     const before = Date.now();
-    const there = await dbNow(db);
+    const there = await store.now();
     clockAhead = there - (before + Date.now()) / 2;
   };
   const now = () => Math.round(Date.now() + clockAhead);
@@ -192,21 +190,22 @@ export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
   let reading: Promise<string> | undefined;
   const lotsJson = async () => {
     if (list && Date.now() - list.at < 300) return list.json;
-    reading ??= listLots(db)
+    reading ??= store
+      .listLots()
       .then((lots) => (list = { at: Date.now(), json: JSON.stringify(lots) }).json)
       .finally(() => (reading = undefined));
     return reading;
   };
   app.get('/api/lots', async (_req, reply) =>
-    reply.type('application/json; charset=utf-8').header('cache-control', 'no-store').send(`{"now":${now()},"demo":${opts.demo === true},"extendMs":${rules.extendMs},"lots":${await lotsJson()}}`));
+    reply.type('application/json; charset=utf-8').header('cache-control', 'no-store').send(`{"now":${now()},"demo":${opts.demo === true},"extendMs":${store.rules.extendMs},"lots":${await lotsJson()}}`));
 
   app.get('/api/lots/:id', async (req, reply) => {
     const id = lotId(req);
-    const lot = id === null ? null : await getLot(db, id);
+    const lot = id === null ? null : await store.getLot(id);
     if (!lot) return reply.code(404).send({ error: 'not found' });
     const me = lot.status === 'open' ? await whoIs(req) : null;
     reply.header('cache-control', 'no-store');
-    return { now: now(), lot, yourLimit: me ? await myLimit(db, lot.id, me.id) : null };
+    return { now: now(), lot, yourLimit: me ? await store.myLimit(lot.id, me.id) : null };
   });
 
   app.get('/api/me', async (req, reply) => {
@@ -221,7 +220,7 @@ export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
     if (have) return { me: { paddle: have.paddle } };
     const wait = allowJoin(addressKey(req.ip));
     if (wait > 0) return tooMany(reply, wait);
-    const me = await createBidder(db);
+    const me = await store.createBidder();
     known.set(me.id, me);
     // HttpOnly: scripts cannot read it. SameSite=Strict: other sites cannot make the browser send it.
     reply.header('set-cookie', `${COOKIE}=${sign(opts.secret, me.id)}; Path=/; Max-Age=${MONTH}; HttpOnly; SameSite=Strict${opts.https ? '; Secure' : ''}`);
@@ -238,7 +237,7 @@ export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
     const body = BidBody.safeParse(req.body);
     if (id === null) return reply.code(404).send({ error: 'not found' });
     if (!body.success) return reply.code(400).send({ error: 'a bid needs "max" (whole rupees) and "key" (8 to 64 letters or digits)' });
-    const answer = await bid(db, me, id, body.data.max, body.data.key, rules);
+    const answer = await store.bid(me, id, body.data.max, body.data.key);
     if (answer === 'no_lot') return reply.code(404).send({ error: 'not found' });
     if (answer === 'key_reused') return reply.code(409).send({ error: 'this key was already used for another lot' });
     // A refused bid is an answer, not a failure: 200, with accepted false and the reason.
@@ -246,7 +245,7 @@ export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
   });
 
   // Live updates, as server-sent events: a plain HTTP response that stays open.
-  const hub = new Hub((lot, after) => eventsAfter(db, lot, after, PAGE));
+  const hub = new Hub((lot, after) => store.eventsAfter(lot, after, PAGE));
   interface Stream { res: ServerResponse; busySince: number }
   const streams = new Set<Stream>();
   const perAddress = new Map<string, number>();
@@ -256,8 +255,8 @@ export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
   app.get('/api/lots/:id/history', async (req, reply) => {
     const id = lotId(req);
     const asked = Number((req.query as { after?: string }).after ?? 0);
-    const events = id === null ? null : await eventsAfter(db, id, Number.isInteger(asked) && asked >= 0 ? asked : 0, PAGE);
-    if (!events || (events.length === 0 && !(await getLot(db, id!)))) return reply.code(404).send({ error: 'not found' });
+    const events = id === null ? null : await store.eventsAfter(id, Number.isInteger(asked) && asked >= 0 ? asked : 0, PAGE);
+    if (!events || (events.length === 0 && !(await store.getLot(id!)))) return reply.code(404).send({ error: 'not found' });
     reply.header('cache-control', 'no-store');
     return { events };
   });
@@ -265,7 +264,7 @@ export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
   // No HEAD twin for this one: a HEAD request would open a stream nobody reads.
   app.get('/api/lots/:id/events', { exposeHeadRoute: false }, async (req, reply) => {
     const id = lotId(req);
-    const lot = id === null ? null : await getLot(db, id);
+    const lot = id === null ? null : await store.getLot(id);
     if (!lot) return reply.code(404).send({ error: 'not found' });
     // After a lost connection the browser says which event it saw last, and we carry on from there.
     const asked = Number(req.headers['last-event-id'] ?? (req.query as { after?: string }).after ?? 0);
@@ -314,7 +313,7 @@ export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
   app.get('/health', async (_req, reply) => {
     reply.header('cache-control', 'no-store');
     try {
-      await db.query('select 1');
+      await store.ping();
       return { ok: true };
     } catch {
       return reply.code(503).send({ ok: false });
@@ -340,10 +339,10 @@ export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
   app.addHook('onReady', async () => {
     await syncClock();
     // Every server hears about every bid, whichever server took it.
-    stopListening = await db.listen(CHANNEL, (payload) => void hub.wake(Number(payload)));
+    stopListening = await store.listen((lot) => void hub.wake(lot));
     every(2000, () => hub.wakeAll()); // in case a wake-up call was lost
     every(30_000, syncClock);
-    if ((opts.closeEveryMs ?? 250) > 0) every(opts.closeEveryMs ?? 250, () => closeDue(db));
+    if ((opts.closeEveryMs ?? 250) > 0) every(opts.closeEveryMs ?? 250, () => store.closeDue());
     every(opts.heartbeatMs ?? 15_000, () => {
       // A comment line. It keeps proxies from closing a quiet stream and shows us dead ones.
       for (const s of streams) {
@@ -376,9 +375,10 @@ export function createServer(db: Db, assets: Assets, opts: ServerOptions) {
 
 if (import.meta.main) {
   const url = process.env.DATABASE_URL;
-  if (!url) throw new Error('Set DATABASE_URL, for example postgres://postgres:postgres@localhost:5432/haraji');
-  const db = connect(url);
-  await migrate(db);
+  const db = url ? connect(url) : undefined;
+  if (db) await migrate(db);
+  const store = db ? postgresStore(db) : memoryStore();
+  if (!db) console.log('No DATABASE_URL: keeping everything in memory. Fine for trying it out on one server. Nothing survives a restart.');
   const production = process.env.NODE_ENV === 'production';
   let secret = process.env.SESSION_SECRET ?? '';
   if (!secret) {
@@ -387,8 +387,9 @@ if (import.meta.main) {
     console.log('No SESSION_SECRET set: using a new random one. Paddles are forgotten when the server restarts.');
   }
   const number = (name: string, fallback: number) => (Number.isFinite(Number(process.env[name] ?? NaN)) ? Number(process.env[name]) : fallback);
-  const demo = process.env.DEMO === '1';
-  const app = createServer(db, await loadAssets(), {
+  // Without a database there are no lots unless the demonstration makes them, so it is on by default there.
+  const demo = process.env.DEMO ? process.env.DEMO === '1' : !db;
+  const app = createServer(store, await loadAssets(), {
     secret,
     demo,
     logger: production,
@@ -403,7 +404,7 @@ if (import.meta.main) {
         ),
   });
   const stopHouse = new AbortController();
-  if (demo) void runHouse(db, RULES, stopHouse.signal);
+  if (demo) void runHouse(store, stopHouse.signal);
   const port = number('PORT', 3000);
   await app.listen({ port, host: process.env.HOST ?? '0.0.0.0' });
   console.log(`Open http://localhost:${port}${demo ? ' (demonstration: bots are bidding)' : ''}`);
@@ -411,7 +412,7 @@ if (import.meta.main) {
     process.once(signal, async () => {
       stopHouse.abort();
       await app.close();
-      await db.close();
+      await db?.close();
       process.exit(0);
     });
   }

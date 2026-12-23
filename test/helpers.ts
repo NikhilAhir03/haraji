@@ -1,7 +1,9 @@
 import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { connect, migrate, type Db } from '../src/db.ts';
+import type { Rules } from '../src/engine/auction.ts';
 import { createServer, type ServerOptions } from '../src/server.ts';
+import { postgresStore, type Store } from '../src/store.ts';
 import { loadAssets, type Assets } from '../src/web/page.ts';
 import type { BidAnswer, PublicEvent } from '../src/wire.ts';
 
@@ -28,10 +30,14 @@ export async function openDb(pool = 30): Promise<Db> {
 }
 export const wipe = (db: Db) => db.query('truncate events, bids, lots, bidders restart identity cascade');
 
-/** A real server on a free port. Limits are off unless a test turns one on. */
-export async function serve(db: Db, opts: Partial<ServerOptions> = {}) {
+/** A real server on a free port, on Postgres. Limits are off unless a test turns one on. */
+export const serve = (db: Db, opts: Partial<ServerOptions> & { rules?: Rules } = {}) => {
+  const { rules, ...rest } = opts;
+  return serveStore(postgresStore(db, rules), rest);
+};
+export async function serveStore(store: Store, opts: Partial<ServerOptions> = {}) {
   assets ??= await loadAssets();
-  const app = createServer(db, assets, { secret: SECRET, ...opts, limits: { requests: 0, joins: 0, bids: 0, streamsPerAddress: 0, ...opts.limits } });
+  const app = createServer(store, assets, { secret: SECRET, ...opts, limits: { requests: 0, joins: 0, bids: 0, streamsPerAddress: 0, ...opts.limits } });
   await app.listen({ port: 0, host: '127.0.0.1' });
   const port = (app.server.address() as AddressInfo).port;
   return { app, port, base: `http://127.0.0.1:${port}`, close: () => app.close() };

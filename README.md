@@ -10,27 +10,33 @@ The hard part is not the page. It is what happens when 300 bids arrive together,
 
 ## Try it
 
-**With nothing installed:** open the sample at https://nikhilahir03.github.io/haraji/ or the file `docs/index.html`. It is the whole auction in one file. The same rule code runs in your browser, and four bots bid against you. (`npm run sample` builds that file again.)
+**In your browser, nothing to install:** https://nikhilahir03.github.io/haraji/ is the whole auction in one file (`docs/index.html`). The same rule code runs in the page, and four bots bid against you.
 
-**The real thing**, with Docker:
+**On your computer**, with Node 22.18 or newer:
+
+```sh
+npm install
+npm start
+```
+
+Open http://localhost:3000 in two browsers and bid against yourself. A phone on the same Wi-Fi works too: use the computer's network address in place of `localhost`, for example `http://192.168.1.20:3000`.
+
+With nothing configured, the server keeps everything in memory and runs a demonstration: three sample lots, and bots that are marked as bots everywhere. That is one server, and nothing survives a restart.
+
+**The real thing** keeps the auction in Postgres. Then nothing is lost when a server dies, and any number of servers can share one sale. With Docker:
 
 ```sh
 cp .env.example .env      # type any long text after POSTGRES_PASSWORD= and after SESSION_SECRET=
 docker compose up --build
 ```
 
-Open http://localhost:3000 in two browsers and bid against yourself. A phone on the same Wi-Fi works too: use the computer's network address in place of `localhost`, for example `http://192.168.1.20:3000`.
-
-Without Docker you need Node 22.18 or newer and Postgres. Only Postgres 16 was tried. Version 13 and newer should work.
+Or with your own Postgres (only version 16 was tried, 13 and newer should work):
 
 ```sh
-npm install
 createdb haraji           # an empty database. Or in psql: create database haraji;
-cp .env.example .env      # put your Postgres user and password into DATABASE_URL
+cp .env.example .env      # put your Postgres address into DATABASE_URL
 npm start
 ```
-
-`DEMO=1` keeps three sample lots open and lets bots bid on them. Bots are marked as bots everywhere.
 
 ## The rules of the sale
 
@@ -71,7 +77,7 @@ The fix is two statements: lock first, then read everything else (`lockLot` in `
 
 All of this ran on one machine with 2 CPU cores, which held Postgres, two server processes and the crowd at the same time. On real servers the numbers will be different. The checks will not.
 
-**Tests.** `npm test`: 53 tests. 35 of them need a real Postgres, because the row lock is the thing under test. One test plays 10,000 random auctions and checks the rules of a fair sale after every bid. Six tests drive a real Chrome: two people bidding against each other, a phone in a tunnel, a network that refuses streams, the last seconds of a lot, keyboard only on a small screen, and the sample page with no server.
+**Tests.** `npm test`: 58 tests. 36 of them need a real Postgres, because the row lock is the thing under test. One of those plays 300 bids through memory and through Postgres and checks that both tell the same story. One test plays 10,000 random auctions and checks the rules of a fair sale after every bid. Six tests drive a real Chrome: two people bidding against each other, a phone in a tunnel, a network that refuses streams, the last seconds of a lot, keyboard only on a small screen, and the sample page with no server.
 
 **Load.** `npm run load-test`: 200 people, 300 watchers, 4,000 bids, 64 at once, through two server processes. Every tenth bid is sent twice.
 
@@ -99,15 +105,22 @@ ok    audit: 3 lots rebuilt from 2400 bids match the 213 stored events
 
 **Size.** The page is one file of 34 KB with its fonts, 17 KB on the wire.
 
+## Put it on the internet
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/NikhilAhir03/haraji)
+
+The button reads `render.yaml` and starts the demonstration on Render's free plan. It uses no database there: the server keeps everything in memory. On that plan a server sleeps after 15 minutes without visitors, and the next visitor waits about a minute for it to wake up.
+
 ## Run it for real
 
+- Use Postgres, not memory: set `DATABASE_URL`. Everything in "Proof" below is about that mode.
 - Put a lot up for sale: `npm run lot -- "Seed drill, 9 rows" 20000 --minutes 10`
 - Check the books: `npm run audit`
 - `SESSION_SECRET` signs the paddle cookies. Make it long and random (`openssl rand -hex 32`). Every server must have the same one.
 - Behind a proxy, set `TRUST_PROXY` to the proxy's address and `PUBLIC_HTTPS=1`. The proxy must not buffer `/api/lots/*/events`. The server already sends the header that tells nginx so.
 - Several servers need nothing else: start more of them on the same database.
-- Turn `DEMO` off before real sellers use it. Bots that bid on a real seller's lot would be cheating.
-- Tests: put `TEST_DATABASE_URL` in `.env`, then `npm test`. The browser tests also need Google Chrome, or `CHROME_PATH` set to another Chromium. Tests that miss something skip and say what. The load and crash tests empty the database, so they refuse a name that does not end in `_test` or `_load`.
+- Keep `DEMO` off when real sellers use it. Bots that bid on a real seller's lot would be cheating.
+- Tests: `npm test` runs what it can. Put `TEST_DATABASE_URL` in `.env` to run all of them. The browser tests also need Google Chrome, or `CHROME_PATH` set to another Chromium. Tests that miss something skip and say what. The load and crash tests empty the database, so they refuse a name that does not end in `_test` or `_load`.
 
 ## Not done yet
 

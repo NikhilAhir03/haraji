@@ -64,6 +64,7 @@ All of them can be changed with `LIMIT_REQUESTS`, `LIMIT_JOINS`, `LIMIT_BIDS`, `
 - **A paddle is not a person.** There are no accounts. One person can take many paddles, and a cheat cannot be banned. With real sellers this allows shill bidding: a seller bids on their own lot through a second browser. Real money needs real identity first.
 - **A big flood from many addresses** needs a CDN or proxy in front, such as Cloudflare.
 - **Whoever has `SESSION_SECRET`** can make a cookie for any paddle. Whoever has the database password can change a sale. The audit would show a changed lot, but only if the bids were left alone.
+- **Without a database** everything is in one server's memory. A restart ends every sale and every paddle. That mode is for trying the site and for a demonstration, not for anything that matters.
 - **HTTPS** is not done by this server. Put a proxy in front and set `PUBLIC_HTTPS=1`.
 - **Demonstration mode** makes bots bid. They are marked, and the page says so. It must be off when real people sell.
 - The server log holds visitors' addresses.

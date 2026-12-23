@@ -16,7 +16,7 @@ services:
     environment:
       DATABASE_URL: postgres://haraji:${POSTGRES_PASSWORD}@db:5432/haraji
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
-      DEMO: ${DEMO:-1}
+      DEMO: ${DEMO:-1} # sample lots and marked bots. Set DEMO=0 in .env for real use
     ports: ['3000:3000']
     depends_on: { db: { condition: service_healthy } }
 volumes:

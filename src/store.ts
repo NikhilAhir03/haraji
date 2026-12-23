@@ -162,3 +162,72 @@ export async function myLimit(db: Q, lotId: number, bidderId: string): Promise<n
 }
 
 export const dbNow = async (db: Q): Promise<number> => (await db.query<{ now: number }>(`select ${NOW} as now`))[0]!.now;
+
+/**
+ * What the server needs from "the place that keeps the auction". There are two: Postgres, for real
+ * use with any number of servers, and this process's memory (src/memory.ts), for trying it out.
+ */
+export interface Store {
+  /** True when everything lives in this process and is gone when it stops. */
+  readonly memory: boolean;
+  readonly rules: Rules;
+  /** The clock that decides whether a bid was in time. */
+  now(): Promise<number>;
+  createBidder(bot?: boolean): Promise<Bidder>;
+  findBidder(id: string): Promise<Bidder | null>;
+  /** The demonstration's bots, created on first use. */
+  bots(count: number): Promise<Bidder[]>;
+  createLot(lot: NewLot): Promise<LotView>;
+  getLot(id: number): Promise<LotView | null>;
+  listLots(): Promise<LotView[]>;
+  eventsAfter(lot: number, after: number, limit?: number): Promise<PublicEvent[]>;
+  myLimit(lot: number, bidder: string): Promise<number | null>;
+  bid(me: Bidder, lot: number, max: number, key: string): Promise<BidAnswer | 'no_lot' | 'key_reused'>;
+  closeDue(): Promise<number>;
+  /** Calls wake(lot) whenever a lot has news, whichever server took the bid. Returns a function that stops. */
+  listen(wake: (lot: number) => void): Promise<() => Promise<void>>;
+  /** Runs the job unless another server is running the same job at this moment. */
+  only(key: number, job: () => Promise<void>): Promise<void>;
+  /** Removes lots that closed longer ago than this, with their bids and events. */
+  forget(olderThanMs: number): Promise<void>;
+  /** Throws when the store cannot be reached. */
+  ping(): Promise<void>;
+}
+
+export function postgresStore(db: Db, rules: Rules = RULES): Store {
+  return {
+    memory: false,
+    rules,
+    now: () => dbNow(db),
+    ping: async () => void (await db.query('select 1')),
+    createBidder: (bot) => createBidder(db, bot),
+    findBidder: (id) => findBidder(db, id),
+    async bots(count) {
+      const have = await db.query<Bidder>('select id, paddle, bot from bidders where bot order by paddle limit $1', [count]);
+      while (have.length < count) have.push(await createBidder(db, true));
+      return have;
+    },
+    createLot: (lot) => createLot(db, lot),
+    getLot: (id) => getLot(db, id),
+    listLots: () => listLots(db),
+    eventsAfter: (lot, after, limit) => eventsAfter(db, lot, after, limit),
+    myLimit: (lot, bidder) => myLimit(db, lot, bidder),
+    bid: (me, lot, max, key) => bid(db, me, lot, max, key, rules),
+    closeDue: () => closeDue(db),
+    listen: (wake) => db.listen(CHANNEL, (payload) => wake(Number(payload))),
+    // The lock lives as long as this transaction. The job itself uses other connections.
+    only: (key, job) =>
+      db.tx(async (q) => {
+        if ((await q.query('select pg_try_advisory_xact_lock($1) as mine', [key]))[0]!.mine) await job();
+      }),
+    async forget(olderThanMs) {
+      await db.tx(async (q) => {
+        const old = (await q.query<{ id: number }>(`select id from lots where status <> 'open' and ends_at < ${NOW} - $1::bigint`, [Math.round(olderThanMs)])).map((r) => r.id);
+        if (!old.length) return;
+        await q.query('delete from events where lot_id = any($1)', [old]);
+        await q.query('delete from bids where lot_id = any($1)', [old]);
+        await q.query('delete from lots where id = any($1)', [old]);
+      });
+    },
+  };
+}

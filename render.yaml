@@ -1,0 +1,20 @@
+# Lets Render run the demonstration with one click. See "Put it on the internet" in the README.
+#
+# There is no database here on purpose. Without DATABASE_URL the server keeps everything in memory,
+# which is enough for a demonstration and fits Render's free plan. For real use add a Postgres
+# database and set DATABASE_URL: then nothing is lost on a restart and several servers can share it.
+services:
+  - type: web
+    name: haraji
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: node --disable-warning=ExperimentalWarning src/server.ts
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: PUBLIC_HTTPS
+        value: "1"

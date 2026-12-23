@@ -220,7 +220,8 @@ test('the sample room in the browser plays a whole auction by the same rules', a
   stop();
 
   // The page is replaced by a newer copy: the new one carries on from what the old one saved.
-  const copy = localBackend(() => now, Math.random, JSON.parse(JSON.stringify(room.save())));
+  const quiet = () => 1; // with this "dice" no bot ever bids, so the copy must show exactly what was saved
+  const copy = localBackend(() => now, quiet, JSON.parse(JSON.stringify(room.save())));
   assert.deepEqual(await copy.me(), { paddle: 15 });
   assert.deepEqual((await copy.lots()).lots, later.lots);
   assert.deepEqual((await copy.lot(1))!.lot, lot);

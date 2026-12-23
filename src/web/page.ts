@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { build } from 'esbuild';
+import { build, stop } from 'esbuild';
 
 const font = async (name: string) => (await readFile(new URL(`../../assets/${name}.woff2`, import.meta.url))).toString('base64');
 const sha256 = (text: string) => `'sha256-${createHash('sha256').update(text).digest('base64')}'`;
@@ -39,6 +39,7 @@ export async function loadAssets() {
       "form-action 'none'",
       "frame-ancestors 'none'",
     ].join('; ');
+  await stop(); // esbuild keeps a helper process running. We are done with it, and small servers need the memory
   return { style, scripts, csp: csp(scripts.live) };
 }
 export type Assets = Awaited<ReturnType<typeof loadAssets>>;

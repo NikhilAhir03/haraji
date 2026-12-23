@@ -23,6 +23,9 @@ The `bids` table is the log: every bid, and the time it was judged. The audit st
 **Why can the rules run in the browser too?**
 `src/engine/auction.ts` only takes a lot, a bidder, an amount and a time, and returns the new lot. It touches no database and no clock. So the server can run it in a transaction, the audit can replay it, a test can run 10,000 random auctions through it, and the sample page can run it against bots.
 
+**It also runs with no database. How, and is that still correct?**
+The server talks to a "store" with a dozen functions: bid, list the lots, close what is due. One store is Postgres. The other keeps everything in the server's memory. In memory there is one process, and JavaScript does one thing at a time, so bids are judged one after the other without any lock. It is right, but it is one server only and a restart forgets everything. A test sends the same 300 bids through both stores and compares every answer and every event. (`Store` in `src/store.ts`, `src/memory.ts`, `test/memory.test.ts`)
+
 **How does everyone see a bid at once?**
 The page keeps one HTTP response open (server-sent events). When a bid is saved, Postgres sends a notice to every server (`pg_notify`). Each server then reads the new events and writes them to the open responses. (`src/hub.ts`, the `/events` route in `src/server.ts`)
 
@@ -69,7 +72,7 @@ About 400 bids a second on one lot and 700 to 800 across 20 lots, on a small 2-c
 Watching is the big number, not bidding. Add servers: each holds some thousands of open connections and they all hear the same notices. Use HTTP/2 so a browser can keep many streams. A connection pooler in front of Postgres, but keep the listening connection direct, because poolers break `LISTEN`. If Postgres notices become the limit, move the "something happened" signal to Redis and keep the events in Postgres.
 
 **What is not done?**
-Accounts, payment, a page for sellers, reserve prices. It was never run on a real network or with Docker. Only Chrome was tried.
+Accounts, payment, a page for sellers, reserve prices. The Postgres mode was never run on a real network or with Docker. Only Chrome was tried.
 
 **Did AI write this?**
 Yes, the first version was written with Claude. Say so. Then show what you changed, what you broke on purpose to see a test fail, and what you would do next.

@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import { auditAll } from '../src/audit.ts';
 import type { Db } from '../src/db.ts';
 import { runHouse } from '../src/house.ts';
-import { bid, createBidder, createLot, listLots } from '../src/store.ts';
+import { bid, createBidder, createLot, listLots, postgresStore } from '../src/store.ts';
 import { openDb, skip, sleep, url, wipe } from './helpers.ts';
 
 let db: Db;
@@ -20,7 +20,7 @@ test('demonstration mode: three sample lots stay open, bots are marked, and seve
 
   const stop = new AbortController();
   const rules = { extendMs: 30_000 };
-  const houses = Array.from({ length: 4 }, () => runHouse(db, rules, stop.signal)); // as if four servers were running
+  const houses = Array.from({ length: 4 }, () => runHouse(postgresStore(db, rules), stop.signal)); // as if four servers were running
   await sleep(4200);
   stop.abort();
   await Promise.all(houses);
