@@ -1,0 +1,23 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: haraji
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: haraji
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: pg_isready -U haraji -d haraji
+      interval: 5s
+      retries: 10
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://haraji:${POSTGRES_PASSWORD}@db:5432/haraji
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      DEMO: ${DEMO:-1}
+    ports: ['3000:3000']
+    depends_on: { db: { condition: service_healthy } }
+volumes:
+  db:

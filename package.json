@@ -1,0 +1,37 @@
+{
+  "name": "haraji",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A live auction website that stays correct when many people bid in the same second.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env src/server.ts",
+    "lot": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env scripts/lot.ts",
+    "audit": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env scripts/audit.ts",
+    "sample": "node --disable-warning=ExperimentalWarning scripts/build-demo.ts",
+    "load-test": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env scripts/load-test.ts",
+    "crash-test": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env scripts/crash-test.ts",
+    "attack": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env scripts/attack.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=ExperimentalWarning --env-file-if-exists=.env --test --test-concurrency=1 \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "fastify": "^5.12.10",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@fontsource/hind-vadodara": "^5.3.1",
+    "@fontsource/teko": "^5.3.1",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "playwright-core": "^1.66.1",
+    "subset-font": "^2.10.0",
+    "typescript": "^7.1.2"
+  }
+}
